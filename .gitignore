@@ -1,0 +1,27 @@
+# Backup e file generati da SQL Server
+*.bak
+*.trn
+*.mdf
+*.ndf
+*.ldf
+*.sqlaudit
+*.xel
+*.rpt
+
+# Copie locali e file temporanei
+*.orig
+*.tmp
+*~
+
+# Configurazioni dell'editor
+.vscode/
+.vs/
+
+# Python
+__pycache__/
+*.pyc
+
+# File di sistema
+Thumbs.db
+desktop.ini
+.DS_Store
