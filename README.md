@@ -24,37 +24,72 @@ Gli strumenti del motore forniscono i dati grezzi, ma non li conservano né li c
 
 Tre moduli indipendenti scrivono nello stesso database, `dbSERVER_MONITOR` (cartella `common/`), e sono eseguiti da sette job di SQL Server Agent. Il morning report legge i risultati degli altri moduli e li riassume in una mail.
 
-```mermaid
-flowchart LR
-    P[("Istanza principale")]
-    S[("Istanza secondaria<br/>via Linked Server")]
+Il diagramma segue la mattina dall'alto: un modulo dopo l'altro nell'ordine degli orari, fino al morning report.
 
+```mermaid
+flowchart TB
     subgraph SA["server-audit"]
-        direction TB
-        F["File .sqlaudit<br/>(Server Audit)"] -->|"AUDIT_TRASFERIMENTO<br/>ogni 10 minuti"| T["dbo.AUDITS"]
-        T -->|"AUDIT_BCK_DAILY 06:45<br/>bcp, archivio, cancellazione verificata"| Z["Archivi giornalieri"]
+        F["File .sqlaudit"] -->|"ogni 10 minuti"| T["dbo.AUDITS"]
+        T -->|"06:45"| Z["Archivio giornaliero"]
     end
 
     subgraph UA["user-audit"]
-        direction TB
-        M["AUDIT_UTENTI_MERGE<br/>08:45"] --> U["dbo.AUDIT_UTENTI<br/>(SCD2)"]
+        L["Login, ruoli e permessi<br/>delle due istanze"] -->|"08:45"| U["dbo.AUDIT_UTENTI (SCD2)"]
     end
 
     subgraph BL["baseline"]
-        direction TB
-        C["CHECK_DAILY 08:55<br/>8 raccolte"] --> B["Tabelle di baseline"]
-        D["DISK_USAGE_MONITOR"] --> V["dbo.DISK_USAGE_LOG"]
-        A["ALERT_STORAGE<br/>ogni 5 minuti"]
-        R["MORNING_REPORT<br/>09:03"]
+        A["Alert storage<br/>ogni 5 minuti"]
+        D["DMV, log e job<br/>delle due istanze"] -->|"08:55"| B["Tabelle di baseline"]
+        B --> R["Morning report, 09:03"]
+        A ~~~ D
     end
 
-    P --> F & M & C & D & A
-    S --> M & C & R
+    Z ~~~ L
+    U ~~~ A
     U --> R
-    B --> R
-    SA -. "esito dei job" .-> R
-    R --> H["Mail HTML<br/>7 controlli a semaforo"]
-    A --> W["Mail di alert<br/>sullo storage"]
+    Z -. "esito dei job" .-> R
+    A --> W(["Mail di alert"])
+    R --> H(["Mail con 7 semafori"])
+```
+
+Lo schema mostra che cosa si trova sull'istanza principale e che cosa sta fuori.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│ Istanza principale {{ISTANZA_PRINCIPALE}}                                  │
+│                                                                            │
+│  ┌──────────────────────────────────────────────────────────────────────┐  │
+│  │ SQL Server Agent: 7 job                                              │  │
+│  │                                                                      │  │
+│  │ server-audit  AUDIT_TRASFERIMENTO, AUDIT_BCK_DAILY                   │  │
+│  │ user-audit    AUDIT_UTENTI_MERGE                                     │  │
+│  │ baseline      CHECK_DAILY, DISK_USAGE_MONITOR,                       │  │
+│  │               ALERT_STORAGE, MORNING_REPORT                          │  │
+│  └─────────┬────────────────────────────────────────────────────────────┘  │
+│            │ EXEC                                                          │
+│  ┌─────────▼────────────────────────────────────────────────────────────┐  │
+│  │ dbSERVER_MONITOR (common)                                            │  │
+│  │                                                                      │  │
+│  │ server-audit  dbo.AUDITS, dbo.AUDIT_BACKUP_LOG                       │  │
+│  │ user-audit    dbo.AUDIT_UTENTI                                       │  │
+│  │ baseline      tabelle di baseline, dbo.DISK_USAGE_LOG,               │  │
+│  │               dbo.Mail_Morning_Report                                │  │
+│  └──────────────────────────────────┬────────────────────────┬──────────┘  │
+│                                     │ sp_send_dbmail         │             │
+│  ┌────────────────────┐  ┌──────────▼───────────┐  ┌─────────▼──────────┐  │
+│  │ Server Audit       │  │ msdb: Database Mail  │  │ Linked Server      │  │
+│  │ AuditPrincipale    │  │ {{PROFILO_MAIL}}     │  │ {{IP_SECONDARIA}}  │  │
+│  └─────────┬──────────┘  └──────────┬───────────┘  └─────────┬──────────┘  │
+│            │ file .sqlaudit         │                        │             │
+└────────────┼────────────────────────┼────────────────────────┼─────────────┘
+             │                        ▼                        │
+ ┌───────────▼───────────┐   mail: report, alert    ┌──────────▼─────────────┐
+ │ Cartelle del server   │        ed errori         │ Istanza secondaria     │
+ │ {{DRIVE_AUDIT}}       │                          │ {{ISTANZA_SECONDARIA}} │
+ │   file di audit       │                          └────────────────────────┘
+ │ {{DRIVE_BACKUP}}      │
+ │   archivi giornalieri │
+ └───────────────────────┘
 ```
 
 La giornata del monitoraggio:
